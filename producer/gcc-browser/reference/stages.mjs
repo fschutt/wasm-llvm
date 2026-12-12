@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readTarEntries } from '../../../scripts/lib/tar.mjs';
+import { requireDirectoryTraversal } from '../qualification/directory-traversal.mjs';
 import { referenceStages, validateReferenceDriver } from './driver.mjs';
 
 const sysroots = new WeakMap();
@@ -43,6 +44,8 @@ export async function compileReference(bundle, { language, standard, code }) {
 		FS.mkdirTree(driver.workDirectory);
 		for (const [name, bytes] of files) FS.writeFile(name, bytes);
 		FS.chdir(driver.workDirectory);
+		// As on the reference system, a path through a regular file does not exist.
+		requireDirectoryTraversal(FS);
 		const start = performance.now();
 		let exitCode = 0;
 		try {

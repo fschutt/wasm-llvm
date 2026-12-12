@@ -96,7 +96,8 @@ difference.
 The corpus covers the standard library paths competitive programs use (I/O,
 containers, strings, `bits/stdc++.h`, policy-based data structures), GCC
 pragmas and target attributes, exceptions and threads, `libm` and constant
-folding, assertion file names, and programs that strict `-std=` modes reject.
+folding, assertion file names, include paths that pass through a regular file,
+and programs that strict `-std=` modes reject.
 
 ## Limits
 
