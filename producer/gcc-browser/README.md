@@ -13,6 +13,10 @@ Its standalone `@wasm-idle/gcc` consumer is
 [wasm-idle #321](https://github.com/seo-rii/wasm-idle/pull/321), targeting main
 after the shared Clang changes were merged.
 
+A bundle that must reproduce one particular server's compiler byte for byte,
+rather than upstream GCC with this recipe's options, is built by the separate
+recipe in [`reference/`](reference/README.md).
+
 ## Build inputs and boundaries
 
 | Role | Implementation |

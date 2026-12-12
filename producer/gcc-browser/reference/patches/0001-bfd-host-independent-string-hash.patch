@@ -1,0 +1,79 @@
+BFD's string hash is computed in `unsigned long`, which is 64 bits wide on
+the x86-64 hosts whose output a reference bundle reproduces and 32 bits wide
+on wasm32. The hash decides the order in which a hash table is walked, and
+ld writes .symtab in that order, so a wasm32-hosted ld otherwise produces a
+different (equally valid) executable. Compute the hash in 64 bits on every
+host. This does not change the result on an LP64 host.
+
+--- a/bfd/hash.c
++++ b/bfd/hash.c
+@@ -308,7 +308,7 @@
+ .  const char *string;
+ .  {* Hash code.  This is the full hash code, not the index into the
+ .     table.  *}
+-.  unsigned long hash;
++.  uint64_t hash;
+ .};
+ .
+ .{* A hash table.  *}
+@@ -505,11 +505,11 @@
+   table->memory = NULL;
+ }
+ 
+-static inline unsigned long
++static inline uint64_t
+ bfd_hash_hash (const char *string, unsigned int *lenp)
+ {
+   const unsigned char *s;
+-  unsigned long hash;
++  uint64_t hash;
+   unsigned int len;
+   unsigned int c;
+ 
+@@ -549,7 +549,7 @@
+ 		 bool create,
+ 		 bool copy)
+ {
+-  unsigned long hash;
++  uint64_t hash;
+   struct bfd_hash_entry *hashp;
+   unsigned int len;
+   unsigned int _index;
+@@ -594,7 +594,7 @@
+ 	struct bfd_hash_entry *bfd_hash_insert
+ 	  (struct bfd_hash_table *,
+ 	   const char *,
+-	   unsigned long {*hash*});
++	   uint64_t {*hash*});
+ 
+ DESCRIPTION
+ 	Insert an entry in a hash table.
+@@ -603,7 +603,7 @@
+ struct bfd_hash_entry *
+ bfd_hash_insert (struct bfd_hash_table *table,
+ 		 const char *string,
+-		 unsigned long hash)
++		 uint64_t hash)
+ {
+   struct bfd_hash_entry *hashp;
+   unsigned int _index;
+--- a/bfd/bfd-in2.h
++++ b/bfd/bfd-in2.h
+@@ -357,7 +357,7 @@
+   const char *string;
+   /* Hash code.  This is the full hash code, not the index into the
+      table.  */
+-  unsigned long hash;
++  uint64_t hash;
+ };
+ 
+ /* A hash table.  */
+@@ -409,7 +409,7 @@
+ struct bfd_hash_entry *bfd_hash_insert
+    (struct bfd_hash_table *,
+     const char *,
+-    unsigned long /*hash*/);
++    uint64_t /*hash*/);
+ 
+ void bfd_hash_rename (struct bfd_hash_table *,
+     const char *,

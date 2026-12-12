@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "aonohako",
+  "description": "aonohako's C and C++ compile commands (internal/compile/registry.go). The judge passes the absolute path of the source in its per-job directory and runs with this environment.",
+  "workDirectory": "/tmp/aonohako-compile-0000000000",
+  "environment": {
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8"
+  },
+  "languages": {
+    "c": {
+      "source": "Main.c",
+      "output": "Main",
+      "command": ["gcc", "{source}", "-O2", "-Wall", "-lm", "--static", "-DONLINE_JUDGE=1", "-std={standard}", "-o", "{output}"],
+      "standards": ["c90", "c99", "c11", "c17", "c23"]
+    },
+    "cpp": {
+      "source": "Main.cpp",
+      "output": "Main",
+      "command": ["g++", "{source}", "-O2", "-Wall", "-lm", "--static", "-pipe", "-DONLINE_JUDGE=1", "-std={standard}", "-o", "{output}"],
+      "standards": ["c++03", "c++11", "c++14", "c++17", "c++20", "c++23", "c++26"]
+    }
+  }
+}
