@@ -158,6 +158,22 @@ test('imports only package-owned native files, flattens safe links, and records 
 	assert(f.calls.every(([command]) => ['g++', 'dpkg-query'].includes(command)));
 });
 
+test('a reference import takes the installed GCC headers and nothing else new', async (t) => {
+	const f = await fixture(t);
+	const gcc = '/usr/lib/gcc/x86_64-linux-gnu/12';
+	// The reference driver links this linker script, which only names libatomic.a.
+	await f.write(`${gcc}/libatomic_asneeded.a`, 'INPUT ( AS_NEEDED ( -latomic ) )\n');
+	f.manifests.get('libgcc-12-dev:amd64').push(`${gcc}/libatomic_asneeded.a`);
+	const { files } = await planNativeSysroot({ ...f, gccHeaders: true });
+	const names = new Set(files.map((file) => file.path));
+	for (const name of [`${gcc}/include/immintrin.h`, `${gcc}/include/unwind.h`, `${gcc}/libatomic_asneeded.a`, `${gcc}/libgcc.a`]) {
+		assert(names.has(name.slice(1)), name);
+	}
+	for (const name of [`${gcc}/libgomp.a`, '/usr/include/boost/unrelated.hpp']) assert(!names.has(name.slice(1)), name);
+	const ordinary = new Set((await planNativeSysroot(f)).files.map((file) => file.path));
+	assert(!ordinary.has(`${gcc}/include/immintrin.h`.slice(1)) && !ordinary.has(`${gcc}/libatomic_asneeded.a`.slice(1)));
+});
+
 test('records rolling Debian identity without requiring VERSION_ID', async (t) => {
 	const f = await fixture(t, { linuxArchitecture: 'all' });
 	await f.write('/etc/os-release', 'PRETTY_NAME="Debian GNU/Linux forky/sid"\nNAME="Debian GNU/Linux"\nVERSION_CODENAME=forky\nID=debian\n');

@@ -57,7 +57,7 @@ function distributionIdentity(text) {
 	return values.get('PRETTY_NAME');
 }
 
-function selectedPath(name, gccVersion) {
+function selectedPath(name, gccVersion, gccHeaders = false) {
 	if (name.startsWith('/usr/include/')) {
 		// Debian's architecture-independent UAPI package lists every multiarch tree.
 		const includeRoot = name.split('/')[3];
@@ -66,9 +66,13 @@ function selectedPath(name, gccVersion) {
 	if (/^\/usr\/lib\/x86_64-linux-gnu\/[^/]+\.(?:a|o)$/.test(name)) return true;
 	const directory = `/usr/lib/gcc/${TARGET}/${gccVersion}/`;
 	if (!name.startsWith(directory)) return false;
+	// A bundle that reproduces this installation's own GCC uses the compiler
+	// headers installed with it, and the archive its driver names for libatomic.
+	const member = name.slice(directory.length);
+	if (gccHeaders && (/^include(?:-fixed)?\//.test(member) || member === 'libatomic_asneeded.a')) return true;
 	// Clang supplies its own resource headers. Sanitizers, OpenMP, offload, LTO
 	// plugins and other executable tools are not part of this static C/C++ profile.
-	return /^(?:include\/unwind\.h|lib(?:gcc|gcc_eh|stdc\+\+(?:fs|exp)?|supc\+\+|atomic)\.a|crt(?:begin[ST]?|endS?|fastmath|prec(?:32|64|80))\.o)$/.test(name.slice(directory.length));
+	return /^(?:include\/unwind\.h|lib(?:gcc|gcc_eh|stdc\+\+(?:fs|exp)?|supc\+\+|atomic)\.a|crt(?:begin[ST]?|endS?|fastmath|prec(?:32|64|80))\.o)$/.test(member);
 }
 
 function assertNativeObject(bytes, label) {
@@ -98,7 +102,7 @@ async function query(run, command, args) {
 }
 
 /** Build a read-only inventory. root/run are injectable solely for fixture tests. */
-export async function planNativeSysroot({ root = '/', compiler = 'g++', run = execute } = {}) {
+export async function planNativeSysroot({ root = '/', compiler = 'g++', run = execute, gccHeaders = false } = {}) {
 	root = await fs.realpath(root);
 	assert(/^(?:x86_64-linux-gnu-)?g\+\+(?:-\d+)?$/.test(path.basename(compiler)) &&
 		!/[\x00-\x1f\x7f]/.test(compiler), 'Compiler must be a native GNU g++ executable');
@@ -166,7 +170,7 @@ export async function planNativeSysroot({ root = '/', compiler = 'g++', run = ex
 			const kernelAlias = filename.startsWith(asmPrefix) && kernelPackageFiles.has(filename) &&
 				logicalResolved === `/usr/lib/linux/uapi/x86/asm/${filename.slice(asmPrefix.length)}` &&
 				kernelPackageFiles.has(logicalResolved);
-			assert(kernelAlias || (owned.has(logicalResolved) && selectedPath(logicalResolved, gccVersion)), `Input symlink leaves selected package files: ${filename}`);
+			assert(kernelAlias || (owned.has(logicalResolved) && selectedPath(logicalResolved, gccVersion, gccHeaders)), `Input symlink leaves selected package files: ${filename}`);
 		}
 		const stat = await fs.stat(resolved);
 		if (stat.isDirectory() && allowDirectory) {
@@ -187,7 +191,7 @@ export async function planNativeSysroot({ root = '/', compiler = 'g++', run = ex
 		if (license) licenseFiles.add(filename.slice(1));
 		return bytes;
 	}
-	for (const filename of [...owned].filter((name) => selectedPath(name, gccVersion)).sort()) {
+	for (const filename of [...owned].filter((name) => selectedPath(name, gccVersion, gccHeaders)).sort()) {
 		await add(filename, { allowDirectory: true });
 	}
 	const commonLicenses = new Set();
@@ -301,6 +305,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 		for (let index = 0; index < args.length; index += 1) {
 			const option = args[index];
 			if (option === '--preflight') { assert(!preflight, 'Duplicate --preflight'); preflight = true; continue; }
+			if (option === '--gcc-headers') { assert(!options.gccHeaders, 'Duplicate --gcc-headers'); options.gccHeaders = true; continue; }
 			const key = { '--output': 'output', '--provenance': 'provenance', '--compiler': 'compiler' }[option];
 			assert(key && !options[key] && args[index + 1] && !args[index + 1].startsWith('--'), `Invalid option: ${option}`);
 			options[key] = args[++index];
@@ -314,7 +319,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 		} else console.log(JSON.stringify(await importNativeSysroot(options), null, 2));
 	} catch (error) {
 		console.error(error.message);
-		console.error('Usage: node cross/import-sysroot.mjs --output EMPTY_DIR --provenance NEW_JSON [--compiler g++-VERSION]\n       node cross/import-sysroot.mjs --preflight [--compiler g++-VERSION]');
+		console.error('Usage: node cross/import-sysroot.mjs --output EMPTY_DIR --provenance NEW_JSON [--compiler g++-VERSION] [--gcc-headers]\n       node cross/import-sysroot.mjs --preflight [--compiler g++-VERSION] [--gcc-headers]');
 		process.exitCode = 1;
 	}
 }

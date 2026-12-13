@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "kind": "gcc-reference-lock",
+  "target": "x86_64-linux-gnu",
+  "host": "wasm32-emscripten",
+  "reference": {
+    "description": "aonohako's C/C++ judge image: debian:trixie-slim with gcc-16 and g++-16 installed from sid",
+    "baseImage": "debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a",
+    "snapshot": "https://snapshot.debian.org/archive/debian/20261212T000000Z",
+    "suite": "sid",
+    "gccVersion": "16.2.0",
+    "packages": {
+      "gcc-16": "16.2.0-8",
+      "g++-16": "16.2.0-8",
+      "cpp-16": "16.2.0-8",
+      "libgcc-16-dev": "16.2.0-8",
+      "libstdc++-16-dev": "16.2.0-8",
+      "binutils-x86-64-linux-gnu": "2.47.50.20261204-2",
+      "libc6-dev": "2.43-9",
+      "linux-libc-dev": "7.3.8-1"
+    }
+  },
+  "sources": {
+    "gcc": {
+      "package": "gcc-16",
+      "version": "16.2.0-8",
+      "pool": "pool/main/g/gcc-16",
+      "directory": "gcc-16-16.2.0",
+      "files": {
+        "gcc-16_16.2.0-8.dsc": "43c5eb6e0acad4a26a7d7cab36cd654af951c107ee5014e1f1c8fd1d93c64ed5",
+        "gcc-16_16.2.0.orig.tar.gz": "1f12db4797c619339c7285ce109b35888cafad2487a388430e62f03b65e9ed64",
+        "gcc-16_16.2.0-8.debian.tar.xz": "935cc18550db21be9c72465f98d490296e9865b912d44149cac7b3b05ab6cc16"
+      },
+      "tree": "src",
+      "reverted": [
+        { "path": "debian/patches/gcc-verbose-lto-link.diff", "strip": 2,
+          "reason": "Only wraps the compiler's own link step in /usr/bin/time." }
+      ],
+      "patches": [
+        { "path": "../patches/0001-emscripten-pch-relocation.patch",
+          "sha256": "1ee4f749dbc661e645d8267d8726edc1eeb036165ebe5b1443819731e408e5e7",
+          "reason": "Compiler host: precompiled headers on Emscripten.",
+          "files": { "gcc/ggc-common.cc": "d1df43658fa7827674d03cc49629e31ba1f4150807342b7aa9b0c4dec34434a8" } },
+        { "path": "../patches/0002-i386-void-builtins.patch",
+          "sha256": "f36bbd431eb364c5fee8cea42ae464def30e96a8cf119f9e0a4109460eae1607",
+          "reason": "Compiler host: WebAssembly traps on a call through a mismatched function type.",
+          "files": { "gcc/config/i386/i386-expand.cc": "d914d4aaef6fb7574b4aff55677d90e975ccefebdbd4f06860f0bab0c8169b87" } }
+      ]
+    },
+    "binutils": {
+      "package": "binutils",
+      "version": "2.47.50.20261204-2",
+      "pool": "pool/main/b/binutils",
+      "directory": "binutils-2.47.50.20261204",
+      "files": {
+        "binutils_2.47.50.20261204-2.dsc": "7ba95a748731f999f1e02ae2781be713fda5a9c3ada1c49b254c11e5214cf8cf",
+        "binutils_2.47.50.20261204.orig.tar.xz": "109b5420f9d18fef781b8e62f60d43288d44f6798193de78d321dacfd6dc5927",
+        "binutils_2.47.50.20261204-2.debian.tar.xz": "6b42204fb7d9b3c4ff57120d4be4809f5baabb44e448a9ff0ccb36d6997ee928"
+      },
+      "patches": [
+        { "path": "patches/0001-bfd-host-independent-string-hash.patch",
+          "sha256": "c0d15a4f44bc9c50f032cbcb0762332d98f9e3a616b8bf5e584217c002b36c0c",
+          "reason": "Compiler host: the symbol table order must not depend on the width of unsigned long.",
+          "files": {
+            "bfd/hash.c": "81470826cc98183196903a8e354d6209d973a5af6cfc14737d9fb92895b9df79",
+            "bfd/bfd-in2.h": "e6941550c5aaabbc75e2c8ffb0727ad86be4de446d385d8a91d95d3711656da3" } }
+      ]
+    },
+    "gmp": {
+      "package": "gmp",
+      "version": "2:6.3.0+dfsg-6",
+      "pool": "pool/main/g/gmp",
+      "directory": "gmp-6.3.0+dfsg",
+      "files": {
+        "gmp_6.3.0+dfsg-6.dsc": "7947ba1c8af3f5a9a53ca732d6c3698b46113a16eacc0fec6019f51eafe03e74",
+        "gmp_6.3.0+dfsg.orig.tar.xz": "bd2966e6d277f79328e894a5a9f3ba3fbf2ed2be81def5f48623e30c23fb1572",
+        "gmp_6.3.0+dfsg-6.debian.tar.xz": "7925443be6db2d786ee93a3dbe56725cb9138e7c329973407b20400b55faebdc"
+      }
+    },
+    "mpfr": {
+      "package": "mpfr4",
+      "version": "4.2.2-3",
+      "pool": "pool/main/m/mpfr4",
+      "directory": "mpfr4-4.2.2",
+      "files": {
+        "mpfr4_4.2.2-3.dsc": "b240c6b8218b2409911bd29be2a5be9d18120df28f347c1b52d1b10daa280a2c",
+        "mpfr4_4.2.2.orig.tar.xz": "b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01",
+        "mpfr4_4.2.2-3.debian.tar.xz": "b2f1c2a9203277ebdb741dd761e33a5d6c8b881da0084efa957b63d422efe52c"
+      }
+    },
+    "mpc": {
+      "package": "mpclib3",
+      "version": "1.3.1-3",
+      "pool": "pool/main/m/mpclib3",
+      "directory": "mpclib3-1.3.1",
+      "files": {
+        "mpclib3_1.3.1-3.dsc": "9c97361ff164b9719ed368673a1a2d4da8fe13aadb1863e7c567f35f2b23db28",
+        "mpclib3_1.3.1.orig.tar.gz": "ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8",
+        "mpclib3_1.3.1-3.debian.tar.xz": "4c837eaa8ff949992def5dc6fd78c9296287bad0ec1170c96584a84b3be14934"
+      }
+    },
+    "isl": {
+      "package": "isl",
+      "version": "0.28-1",
+      "pool": "pool/main/i/isl",
+      "directory": "isl-0.28",
+      "files": {
+        "isl_0.28-1.dsc": "2ab3a5daa2b983b96a034c8e335e070cbab289a0c3a35d8db900e9ad2ba4cd0d",
+        "isl_0.28.orig.tar.gz": "318549dd36989046da2b0feaea7fe5575c4448c28c0b97d3117403a88988e756",
+        "isl_0.28-1.debian.tar.xz": "79182c7702d0c0716b2086fdd68421e860dc310b639ebc476b0a0fd68ae5e2ab"
+      }
+    }
+  },
+  "emscripten": {
+    "version": "4.0.23",
+    "releasesRevision": "aaa43392544d695232b70eda706d751f18980c2a",
+    "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/aaa43392544d695232b70eda706d751f18980c2a/wasm-binaries.tar.xz",
+    "sha256": "5f1565fe45a1223cedf3b0300f5089c2c64954d2895b2aaedc85043c719be965"
+  }
+}
