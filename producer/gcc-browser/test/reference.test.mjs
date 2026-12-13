@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureDriver, driverStages, parseDriverCommands, profileCommand, referenceStages,
 	validateProfile, validateReferenceDriver } from '../reference/driver.mjs';
-import { assertDriverInputs } from '../reference/package.mjs';
+import { assertDriverInputs, unreachableLinkInputs } from '../reference/package.mjs';
 import { programStandards } from '../reference/verify.mjs';
 
 const reference = path.join(path.dirname(fileURLToPath(import.meta.url)), '../reference');
@@ -95,6 +95,30 @@ test('a bundle must hold every file its link names', async () => {
 	assertDriverInputs(driver, (name) => present.has(name));
 	present.delete('usr/lib/x86_64-linux-gnu/crt1.o');
 	assert.throws(() => assertDriverInputs(driver, (name) => present.has(name)), /names a file the sysroot lacks/);
+});
+
+test('a bundle leaves out the archives no captured link can open', async () => {
+	const driver = await captureDriver(profile, fakeDriver);
+	const archive = Buffer.from('!<arch>\n');
+	const lib = 'usr/lib/x86_64-linux-gnu', gcc = G.slice(1);
+	const files = [
+		[`${lib}/crt1.o`], [`${gcc}/crtbeginT.o`], [`${gcc}/crtend.o`],
+		[`${gcc}/libstdc++.a`], [`${gcc}/libgcc.a`], [`${gcc}/libgcc_eh.a`], [`${gcc}/libc.a`],
+		// libm.a is a linker script; what it groups is reachable through it.
+		[`${gcc}/libm.a`, Buffer.from(`/* GNU ld script\n*/\nOUTPUT_FORMAT(elf64-x86-64)\nGROUP ( /${lib}/libm-2.43.a /${lib}/libmvec.a )\n`)],
+		[`${lib}/libm-2.43.a`], [`${lib}/libmvec.a`],
+		[`${gcc}/libstdc++exp.a`], [`${gcc}/crtbeginS.o`], [`${lib}/libresolv.a`],
+		['usr/include/stdio.h', Buffer.from('/* header */')], ['usr/include/odd.a', Buffer.from('not under a library directory')]
+	].map(([name, bytes = archive]) => ({ path: name, bytes }));
+	assert.deepEqual(unreachableLinkInputs(driver, files).sort(),
+		[`${gcc}/crtbeginS.o`, `${gcc}/libstdc++exp.a`, 'usr/include/odd.a', `${lib}/libresolv.a`].sort());
+	// A link that is not static may open shared objects too: nothing is left out.
+	const dynamic = structuredClone(driver);
+	for (const language of Object.values(dynamic.languages)) {
+		const link = language.stages.find((stage) => stage.tool === 'ld');
+		link.argv = link.argv.filter((argument) => argument !== '-static');
+	}
+	assert.deepEqual(unreachableLinkInputs(dynamic, files), []);
 });
 
 test('a reference driver that is not the captured shape is refused', async () => {

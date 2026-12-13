@@ -31,6 +31,47 @@ export function assertDriverInputs(driver, has) {
 	}
 }
 
+/**
+ * Static link inputs no captured command can reach. A static link opens the
+ * files its command names, `libNAME.a` for each `-lNAME` in each `-L`
+ * directory, and what a linker script among those groups; every other archive
+ * and object is never read. Headers are not link inputs and all stay.
+ */
+export function unreachableLinkInputs(driver, files) {
+	const byPath = new Map(files.map((file) => [file.path, file]));
+	// The reference image's /lib is its /usr/lib.
+	const resolve = (name) => {
+		const relative = path.posix.normalize(name).slice(1);
+		return byPath.has(relative) ? relative : `usr/${relative}`;
+	};
+	const reachable = new Set();
+	const pending = [];
+	for (const [language, { standards }] of Object.entries(driver.languages)) {
+		const { argv } = referenceStages(driver, { language, standard: Object.keys(standards)[0],
+			assembly: '/tmp/a.s', object: '/tmp/a.o', output: '/tmp/a.out' }).find((stage) => stage.tool === 'ld');
+		// A dynamic link would also search shared objects; keep everything then.
+		if (!argv.includes('-static')) return [];
+		const directories = argv.filter((argument) => argument.startsWith('-L')).map((argument) => argument.slice(2));
+		for (const argument of argv) {
+			if (argument.startsWith('-l')) pending.push(...directories.map((directory) => `${directory}/lib${argument.slice(2)}.a`));
+			else if (argument.startsWith('/') && !argument.startsWith('/tmp/')) pending.push(argument);
+		}
+	}
+	while (pending.length) {
+		const name = resolve(pending.pop());
+		const file = byPath.get(name);
+		if (!file || reachable.has(name)) continue;
+		reachable.add(name);
+		const bytes = Buffer.from(file.bytes);
+		if (name.endsWith('.o') || bytes.subarray(0, 8).toString('latin1') === '!<arch>\n') continue;
+		// A linker script: GROUP ( /path/a.a /path/b.a ) or INPUT ( ... ).
+		for (const [, group] of bytes.toString('latin1').replace(/\/\*[^]*?\*\//g, ' ').matchAll(/\b(?:GROUP|INPUT)\s*\(([^)]*)\)/g)) {
+			for (const member of group.split(/[\s,]+/).filter((token) => token.startsWith('/'))) pending.push(member);
+		}
+	}
+	return files.filter((file) => /\.[ao]$/.test(file.path) && !reachable.has(file.path)).map((file) => file.path);
+}
+
 export async function packageReference({ compiler, sysroot, provenance, driver: driverFile, output }) {
 	compiler = await fs.realpath(compiler);
 	sysroot = await fs.realpath(sysroot);
@@ -76,6 +117,9 @@ export async function packageReference({ compiler, sysroot, provenance, driver: 
 	const driverBytes = await fs.readFile(driverFile);
 	const driver = validateReferenceDriver(JSON.parse(driverBytes));
 	assertDriverInputs(driver, (name) => names.has(name));
+	// The bundle carries only what the captured links can open.
+	const omitted = new Set(unreachableLinkInputs(driver, files));
+	const shipped = files.filter((file) => !omitted.has(file.path));
 
 	const assets = {};
 	const payloads = [];
@@ -90,16 +134,16 @@ export async function packageReference({ compiler, sysroot, provenance, driver: 
 	}
 	const notices = await readNativeTree(path.join(compiler, 'licenses'));
 	assert(notices.length > 0, 'Compiler host dependency notices are required');
-	const tar = deterministicTar(files, emptyDirectories);
+	const tar = deterministicTar(shipped, emptyDirectories);
 	assets.sysroot = { path: 'sysroot.tar', ...identity(tar) };
 	payloads.push({ path: assets.sysroot.path, bytes: tar });
-	const inventoryBytes = Buffer.from(`${JSON.stringify(files.map((file) => ({ path: file.path, ...identity(file.bytes) })), null, 2)}\n`);
+	const inventoryBytes = Buffer.from(`${JSON.stringify(shipped.map((file) => ({ path: file.path, ...identity(file.bytes) })), null, 2)}\n`);
 	const manifest = {
 		schemaVersion: 1, kind: profile.id, host: profile.host, target: profile.target,
 		compiler: { family: 'gcc', version: profile.gccVersion },
 		cpuProfiles: profile.cpuProfiles, linkMode: profile.linkMode, capabilities: profile.capabilities,
 		sysrootPath: '/sysroot', gccInstallation: layout.gccInstallation, resourceDir,
-		assets, fileCount: files.length,
+		assets, fileCount: shipped.length,
 		// In reference mode the sysroot archive is mounted at / instead of at
 		// sysrootPath, and these commands run unchanged.
 		referenceDriver: driver,
@@ -112,6 +156,7 @@ export async function packageReference({ compiler, sysroot, provenance, driver: 
 			profile: { path: 'profile.json', ...identity(profileBytes) },
 			referenceDriver: { path: 'reference-driver.json', ...identity(driverBytes) },
 			inventory: { path: 'sysroot-files.json', ...identity(inventoryBytes) },
+			omittedLinkInputs: [...omitted].sort(),
 			reference: lock.reference,
 			sourcePatches: receipt.sourcePatches,
 			hostLicenseFiles: notices.map((file) => ({ path: `licenses/${file.path}`, ...identity(file.bytes) })) },

@@ -13,13 +13,13 @@ The reference implemented here is the compile step of the
 
 ## What has to match, and how
 
-| Part                           | How the bundle matches it                                                                                                                                                                                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Part                           | How the bundle matches it                                                                                                                                                                                                                                     |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cc1`, `cc1plus`               | Debian's patched `gcc-16` source package (`debian/rules patch`), configured with the options of Debian's build that affect the target compiler (prefix, sysroot, default PIE, multiarch, multilib, tuning, checking). Hosted on Emscripten instead of x86-64. |
-| `as`, `ld`                     | Debian's `binutils` source package with Debian's options. One patch makes BFD's string hash 64-bit on every host; without it a 32-bit host orders hashed sections differently and the linked bytes differ.                                                 |
-| Headers, libraries, startfiles | The reference image's own files (`libc6-dev`, `linux-libc-dev`, `libgcc-16-dev`, `libstdc++-16-dev`), kept at their own paths under `usr/`. The consumer mounts them at `/usr`, so every path the compiler embeds or searches is the server's.           |
-| Commands                       | Not written by hand. `capture-driver.mjs` asks the reference driver (`-###`) what it runs for each language and standard and records the `cc1`/`as`/`ld` argument lists. The LTO plugin arguments are dropped (nothing here is built with LTO).           |
-| Source path                    | The judge compiles `<work directory>/Main.cpp` by absolute path, with that directory as the working directory. The profile fixes the directory name; the consumer writes the source there and changes into it.                                             |
+| `as`, `ld`                     | Debian's `binutils` source package with Debian's options. One patch makes BFD's string hash 64-bit on every host; without it a 32-bit host orders hashed sections differently and the linked bytes differ.                                                    |
+| Headers, libraries, startfiles | The reference image's own files (`libc6-dev`, `linux-libc-dev`, `libgcc-16-dev`, `libstdc++-16-dev`), kept at their own paths under `usr/`. The consumer mounts them at `/usr`, so every path the compiler embeds or searches is the server's.                |
+| Commands                       | Not written by hand. `capture-driver.mjs` asks the reference driver (`-###`) what it runs for each language and standard and records the `cc1`/`as`/`ld` argument lists. The LTO plugin arguments are dropped (nothing here is built with LTO).               |
+| Source path                    | The judge compiles `<work directory>/Main.cpp` by absolute path, with that directory as the working directory. The profile fixes the directory name; the consumer writes the source there and changes into it.                                                |
 
 GMP, MPFR, MPC and ISL come from the Debian source packages of the same
 snapshot, so constant folding and loop optimisation use the same library
@@ -65,6 +65,15 @@ node $ref/verify.mjs --bundle /large-disk/bundle --profile $ref/profiles/aonohak
 include directory and `libatomic_asneeded.a` from the image, because a
 reference bundle has no separately built resource-header overlay.
 
+`package.mjs` leaves out the archives and startfiles that no captured link can
+open. A static link reads the files its command names, `libNAME.a` for each
+`-lNAME` in each `-L` directory, and what a linker script among those groups
+(`libm.a` groups `libm-2.43.a` and `libmvec.a`); nothing else under the library
+directories is ever read, so leaving it out cannot change an executable. For the
+judge image that is 27 files, `libstdc++exp.a` (15 MB) the largest: the sysroot
+archive goes from 66.8 MB to 50.5 MB, and from 15.1 MB to 11.6 MB compressed.
+The manifest lists them (`provenance.omittedLinkInputs`). Every header stays.
+
 Sources are fetched from `snapshot.debian.org` by the hashes in the lock, and
 Emscripten from the release archive named there. Outputs must be new
 directories.
@@ -109,6 +118,8 @@ and programs that strict `-std=` modes reject.
   without pinning. When the image is rebuilt, update `sources.lock.json` to the
   versions in the new image and rebuild; `prepare.py` and `package.mjs` both
   refuse a mismatch rather than produce a bundle for a different compiler.
+- **Archives read as data.** A program that reads one of the omitted archives
+  as data (`#embed`, `.incbin`) compiles on the server and is rejected here.
 - **Reference mode only.** This bundle is verified through its captured driver
   commands. The generic request options of `@wasm-idle/gcc` (free choice of
   optimisation level, CPU, emit kind) are not verified against it.
