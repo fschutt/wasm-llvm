@@ -88,9 +88,12 @@ the `-std=` argument for each standard and the three stage commands with
 `reference: true`; it accepts only the code, the language and the standard, so
 nothing in the browser can choose a different option.
 
-Precompiled headers are not used in reference mode: the server does not use
-one, and a PCH changes the compiler's internal state enough to be a risk for
-identical output.
+A consumer may precompile `bits/stdc++.h` and offer it to the C++ front end
+(`-isystem /pch` before the captured arguments), although the server never
+does. The header is made the way the reference driver makes one — the captured
+C++ command with the header in place of the source — and GCC restores from it
+the state it had after reading the header, so the executable is the same.
+That is verified, not assumed: see below.
 
 ## Verification
 
@@ -101,6 +104,14 @@ both sides reject counts as agreement; a program only one side accepts is a
 difference. A first-line comment `// standards: c++20 c++23` narrows a program
 to the standards it is written for. The command exits non-zero on any
 difference.
+
+Every C++ case is then compiled a third time with a precompiled
+`bits/stdc++.h` offered as a consumer offers it, and must give the same
+executable again. The report records each standard's header (size, hash, time)
+and each case's time with it. In a browser the front end of a `bits/stdc++.h`
+program runs about two and a half times faster with the header (1.5 s to
+0.65 s for C++17); the times in this report also include laying out the
+sysroot for every stage in Node.
 
 The corpus covers the standard library paths competitive programs use (I/O,
 containers, strings, `bits/stdc++.h`, policy-based data structures), GCC

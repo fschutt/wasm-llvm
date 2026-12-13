@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { loadBundle, sha256 } from '../qualification/compile.mjs';
 import { profileCommand, validateProfile, validateReferenceDriver } from './driver.mjs';
-import { compileReference } from './stages.mjs';
+import { compileReference, precompileReferenceHeader } from './stages.mjs';
 
 const execute = promisify(execFile);
 const EXTENSIONS = { '.c': 'c', '.cpp': 'cpp' };
@@ -29,6 +29,18 @@ export async function verifyReference({ bundle: bundleDirectory, profile: profil
 	assert.equal(profile.id, driver.profile, 'The bundle was captured from another profile');
 	assert.equal(profile.workDirectory, driver.workDirectory, 'The bundle was captured in another work directory');
 	const cases = [];
+	// A consumer may offer the C++ front end a precompiled bits/stdc++.h. The
+	// reference system never does, so the executable must not depend on it.
+	const headers = new Map();
+	const header = async (standard) => {
+		if (!headers.has(standard)) {
+			const made = await precompileReferenceHeader(bundle, { standard });
+			assert.equal(made.exitCode, 0, `bits/stdc++.h does not precompile for ${standard}: ${made.stages[0].stderr.slice(0, 2000)}`);
+			headers.set(standard, { bytes: made.bytes, milliseconds: Math.round(made.stages[0].milliseconds) });
+		}
+		return headers.get(standard).bytes;
+	};
+	const withHeaders = bundle.manifest.capabilities?.precompiledHeaders === true;
 	for (const name of (await fs.readdir(corpus)).sort()) {
 		const language = EXTENSIONS[path.extname(name)];
 		if (!language || !profile.languages[language]) continue;
@@ -48,16 +60,26 @@ export async function verifyReference({ bundle: bundleDirectory, profile: profil
 			}
 			const wasm = await compileReference(bundle, { language, standard, code });
 			const browser = wasm.exitCode === 0 ? sha256(wasm.bytes) : undefined;
-			cases.push({ program: name, language, standard, reference: native ?? 'rejected', browser: browser ?? 'rejected',
+			const total = (run) => Math.round(run.stages.reduce((sum, stage) => sum + stage.milliseconds, 0));
+			const entry = { program: name, language, standard, reference: native ?? 'rejected', browser: browser ?? 'rejected',
 				// Both sides must also agree on rejecting a program.
 				identical: native === browser,
-				milliseconds: Math.round(wasm.stages.reduce((total, stage) => total + stage.milliseconds, 0)),
-				...(wasm.exitCode === 0 ? {} : { diagnostics: wasm.stages.at(-1).stderr.slice(0, 2000) }) });
+				milliseconds: total(wasm),
+				...(wasm.exitCode === 0 ? {} : { diagnostics: wasm.stages.at(-1).stderr.slice(0, 2000) }) };
+			if (withHeaders && language === 'cpp') {
+				const again = await compileReference(bundle, { language, standard, code, precompiledHeader: await header(standard) });
+				const offered = again.exitCode === 0 ? sha256(again.bytes) : undefined;
+				entry.precompiledHeader = { browser: offered ?? 'rejected', milliseconds: total(again) };
+				entry.identical &&= native === offered;
+			}
+			cases.push(entry);
 		}
 	}
 	assert(cases.length > 0, 'The corpus has no program for this profile');
 	return { schemaVersion: 1, kind: 'gcc-reference-verification', manifestSha256: bundle.manifestSha256,
-		profile: profile.id, cases, identical: cases.filter((entry) => entry.identical).length,
+		profile: profile.id,
+		precompiledHeaders: Object.fromEntries([...headers].map(([standard, made]) => [standard, { bytes: made.bytes.length, sha256: sha256(made.bytes), milliseconds: made.milliseconds }])),
+		cases, identical: cases.filter((entry) => entry.identical).length,
 		different: cases.filter((entry) => !entry.identical).length };
 }
 
@@ -75,7 +97,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 		await fs.writeFile(options.output, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
 		console.log(JSON.stringify({ identical: report.identical, different: report.different }));
 		for (const entry of report.cases.filter((item) => !item.identical))
-			console.error(`DIFFERENT ${entry.program} ${entry.standard}: reference ${entry.reference}, browser ${entry.browser}`);
+			console.error(`DIFFERENT ${entry.program} ${entry.standard}: reference ${entry.reference}, browser ${entry.browser}` +
+				(entry.precompiledHeader ? `, with a precompiled header ${entry.precompiledHeader.browser}` : ''));
 		if (report.different) process.exitCode = 1;
 	} catch (error) { console.error(error.stack ?? error.message); process.exitCode = 1; }
 }
