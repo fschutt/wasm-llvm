@@ -73,6 +73,8 @@ directories is ever read, so leaving it out cannot change an executable. For the
 judge image that is 27 files, `libstdc++exp.a` (15 MB) the largest: the sysroot
 archive goes from 66.8 MB to 50.5 MB, and from 15.1 MB to 11.6 MB compressed.
 The manifest lists them (`provenance.omittedLinkInputs`). Every header stays.
+`gnu-provenance.json` stays the import receipt: the archive holds its files
+less those, and `sysroot-files.json` lists what it holds.
 
 Sources are fetched from `snapshot.debian.org` by the hashes in the lock, and
 Emscripten from the release archive named there. Outputs must be new

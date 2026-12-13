@@ -18,6 +18,12 @@ const inside = (root, candidate) => {
 	return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };
 
+/** The sysroot path a captured absolute path opens; the reference image's /lib is its /usr/lib. */
+const sysrootPath = (has, name) => {
+	const relative = path.posix.normalize(name).slice(1);
+	return has(relative) || !has(`usr/${relative}`) ? relative : `usr/${relative}`;
+};
+
 /** Every absolute file a captured command names must be in the bundle's tree. */
 export function assertDriverInputs(driver, has) {
 	for (const [language, { standards }] of Object.entries(driver.languages)) {
@@ -25,8 +31,7 @@ export function assertDriverInputs(driver, has) {
 			assembly: '/tmp/a.s', object: '/tmp/a.o', output: '/tmp/a.out' }) };
 		for (const argument of stages.find((stage) => stage.tool === 'ld').argv) {
 			if (!argument.startsWith('/') || argument.startsWith('/tmp/')) continue;
-			const name = path.posix.normalize(argument).slice(1);
-			assert(has(name), `The ${language} link names a file the sysroot lacks: ${argument}`);
+			assert(has(sysrootPath(has, argument)), `The ${language} link names a file the sysroot lacks: ${argument}`);
 		}
 	}
 }
@@ -39,19 +44,16 @@ export function assertDriverInputs(driver, has) {
  */
 export function unreachableLinkInputs(driver, files) {
 	const byPath = new Map(files.map((file) => [file.path, file]));
-	// The reference image's /lib is its /usr/lib.
-	const resolve = (name) => {
-		const relative = path.posix.normalize(name).slice(1);
-		return byPath.has(relative) ? relative : `usr/${relative}`;
-	};
+	const resolve = (name) => sysrootPath((relative) => byPath.has(relative), name);
 	const reachable = new Set();
 	const pending = [];
+	const directories = [];
 	for (const [language, { standards }] of Object.entries(driver.languages)) {
 		const { argv } = referenceStages(driver, { language, standard: Object.keys(standards)[0],
 			assembly: '/tmp/a.s', object: '/tmp/a.o', output: '/tmp/a.out' }).find((stage) => stage.tool === 'ld');
 		// A dynamic link would also search shared objects; keep everything then.
 		if (!argv.includes('-static')) return [];
-		const directories = argv.filter((argument) => argument.startsWith('-L')).map((argument) => argument.slice(2));
+		directories.push(...argv.filter((argument) => argument.startsWith('-L')).map((argument) => argument.slice(2)));
 		for (const argument of argv) {
 			if (argument.startsWith('-l')) pending.push(...directories.map((directory) => `${directory}/lib${argument.slice(2)}.a`));
 			else if (argument.startsWith('/') && !argument.startsWith('/tmp/')) pending.push(argument);
@@ -64,9 +66,11 @@ export function unreachableLinkInputs(driver, files) {
 		reachable.add(name);
 		const bytes = Buffer.from(file.bytes);
 		if (name.endsWith('.o') || bytes.subarray(0, 8).toString('latin1') === '!<arch>\n') continue;
-		// A linker script: GROUP ( /path/a.a /path/b.a ) or INPUT ( ... ).
-		for (const [, group] of bytes.toString('latin1').replace(/\/\*[^]*?\*\//g, ' ').matchAll(/\b(?:GROUP|INPUT)\s*\(([^)]*)\)/g)) {
-			for (const member of group.split(/[\s,]+/).filter((token) => token.startsWith('/'))) pending.push(member);
+		// A linker script (GROUP, INPUT, AS_NEEDED ...): follow every path and -lNAME it
+		// mentions. Taking more than a script opens only keeps more files.
+		for (const [, member, library] of bytes.toString('latin1').replace(/\/\*[^]*?\*\//g, ' ').matchAll(/(?<![^\s(,])(?:(\/[^\s(),]+)|-l([^\s(),]+))/g)) {
+			if (member) pending.push(member);
+			else pending.push(...directories.map((directory) => `${directory}/lib${library}.a`));
 		}
 	}
 	return files.filter((file) => /\.[ao]$/.test(file.path) && !reachable.has(file.path)).map((file) => file.path);

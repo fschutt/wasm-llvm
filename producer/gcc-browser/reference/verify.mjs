@@ -28,6 +28,9 @@ export async function verifyReference({ bundle: bundleDirectory, profile: profil
 	const profile = validateProfile(JSON.parse(await fs.readFile(profileFile, 'utf8')));
 	assert.equal(profile.id, driver.profile, 'The bundle was captured from another profile');
 	assert.equal(profile.workDirectory, driver.workDirectory, 'The bundle was captured in another work directory');
+	for (const [language, { standards }] of Object.entries(profile.languages))
+		assert.deepEqual(Object.keys(driver.languages[language]?.standards ?? {}), standards,
+			`The bundle was captured for other ${language} standards; capture the driver again`);
 	const cases = [];
 	// A consumer may offer the C++ front end a precompiled bits/stdc++.h. The
 	// reference system never does, so the executable must not depend on it.

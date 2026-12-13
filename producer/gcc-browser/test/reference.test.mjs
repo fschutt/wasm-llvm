@@ -103,7 +103,9 @@ test('a bundle leaves out the archives no captured link can open', async () => {
 	const lib = 'usr/lib/x86_64-linux-gnu', gcc = G.slice(1);
 	const files = [
 		[`${lib}/crt1.o`], [`${gcc}/crtbeginT.o`], [`${gcc}/crtend.o`],
-		[`${gcc}/libstdc++.a`], [`${gcc}/libgcc.a`], [`${gcc}/libgcc_eh.a`], [`${gcc}/libc.a`],
+		[`${gcc}/libstdc++.a`], [`${gcc}/libgcc.a`], [`${gcc}/libc.a`],
+		// A script may name a library by -lNAME, inside AS_NEEDED, like Debian's libatomic_asneeded.
+		[`${gcc}/libgcc_eh.a`, Buffer.from('/* GNU ld script */\nINPUT ( AS_NEEDED ( -latomic ) )\n')], [`${gcc}/libatomic.a`],
 		// libm.a is a linker script; what it groups is reachable through it.
 		[`${gcc}/libm.a`, Buffer.from(`/* GNU ld script\n*/\nOUTPUT_FORMAT(elf64-x86-64)\nGROUP ( /${lib}/libm-2.43.a /${lib}/libmvec.a )\n`)],
 		[`${lib}/libm-2.43.a`], [`${lib}/libmvec.a`],

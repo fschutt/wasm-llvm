@@ -28,6 +28,10 @@ def fetch(url: str, destination: pathlib.Path, sha256: str):
         print(f'Downloading {url}', flush=True)
         with urllib.request.urlopen(url, timeout=300) as response, temporary.open('wb') as output:
             shutil.copyfileobj(response, output)
+        # A cut-short or wrong download must not take the final name, or every rerun fails on it.
+        if file_sha256(temporary) != sha256:
+            temporary.unlink()
+            raise RuntimeError(f'Digest mismatch: {url}')
         temporary.rename(destination)
     if file_sha256(destination) != sha256:
         raise RuntimeError(f'Digest mismatch: {destination}')

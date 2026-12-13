@@ -69,7 +69,7 @@ function selectedPath(name, gccVersion, gccHeaders = false) {
 	// A bundle that reproduces this installation's own GCC uses the compiler
 	// headers installed with it, and the archive its driver names for libatomic.
 	const member = name.slice(directory.length);
-	if (gccHeaders && (member.startsWith('include/') || member === 'libatomic_asneeded.a')) return true;
+	if (gccHeaders && (/^include(?:-fixed)?\//.test(member) || member === 'libatomic_asneeded.a')) return true;
 	// Clang supplies its own resource headers. Sanitizers, OpenMP, offload, LTO
 	// plugins and other executable tools are not part of this static C/C++ profile.
 	return /^(?:include\/unwind\.h|lib(?:gcc|gcc_eh|stdc\+\+(?:fs|exp)?|supc\+\+|atomic)\.a|crt(?:begin[ST]?|endS?|fastmath|prec(?:32|64|80))\.o)$/.test(member);
