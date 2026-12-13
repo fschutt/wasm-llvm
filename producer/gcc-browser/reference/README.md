@@ -95,6 +95,18 @@ C++ command with the header in place of the source — and GCC restores from it
 the state it had after reading the header, so the executable is the same.
 That is verified, not assumed: see below.
 
+To host a bundle, publish the directory with `gcc-toolchain.gzip.v1.json` (from
+`wasm-idle`'s `scripts/prepare-gcc-cross-compressed.mjs`) and keep the
+uncompressed `cc1.wasm`, `cc1plus.wasm`, `as.wasm` and `ld.wasm` beside their
+`.gz` files. With `streamingTools: true`, `@wasm-idle/gcc` compiles those files
+while they download, pinned by the manifest's SHA-256 as Subresource Integrity,
+and the browser keeps the compiled code with its HTTP cache entry: a returning
+visit's first C++ compile in Chromium took 1.9 to 2.8 seconds instead of 3.8 to
+4.0. Serve them as `application/wasm`, cacheable, with CORS for the page's origin
+and an HTTP `Content-Encoding` (brotli: 8.1 MB for the C++ tools, against
+9.6 MB of `.gz`). A host that cannot only costs the warm start: the browser then
+loads the `.gz` files.
+
 ## Verification
 
 `verify.mjs` compiles every corpus program under every standard of the profile
