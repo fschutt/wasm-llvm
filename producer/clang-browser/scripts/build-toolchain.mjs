@@ -56,7 +56,7 @@ const config = {
 		.map((entry) => entry.trim())
 		.filter(Boolean),
 	clangWasmOpt: process.env.CLANG_WASM_OPT || 'default',
-	clangToolHost: process.env.CLANG_TOOL_HOST || (crossProfile ? 'ON' : 'OFF'),
+	clangToolHost: process.env.CLANG_TOOL_HOST || 'OFF',
 	clangdLto: process.env.CLANGD_LTO || 'ON',
 	clangdAssertions: process.env.CLANGD_ASSERTIONS || (llvmBuildType === 'Debug' ? 'ON' : 'OFF'),
 	clangdTidyChecks: process.env.CLANGD_TIDY_CHECKS || 'OFF',
@@ -145,9 +145,9 @@ WASM_LLVM_TOOLCHAIN_OUT_DIR/compiler for benchmark-compiler.mjs.`);
 }
 
 let toolHostProfile = null;
-if (crossProfile && (!compilerOnly || config.clangToolHost !== 'ON' ||
+if (crossProfile && (!compilerOnly || config.clangToolHost !== 'OFF' ||
 	config.targetTriple !== crossProfile.target || config.hostTriple !== crossProfile.host)) {
-	throw new Error('The x86_64-linux-gnu profile requires --compiler-only, CLANG_TOOL_HOST=ON, its fixed target and wasm32-wasip1 host');
+	throw new Error('The x86_64-linux-gnu profile requires --compiler-only, CLANG_TOOL_HOST=OFF, its fixed target and wasm32-wasip1 host');
 }
 if (config.clangToolHost === 'ON') {
 	if (!compilerOnly) throw new Error('CLANG_TOOL_HOST requires --compiler-only; release packaging is not qualified');
@@ -415,15 +415,19 @@ async function recordPathTool(name, command) {
 }
 
 const ninjaArgs = config.ninjaJobs ? ['-j', config.ninjaJobs] : [];
+// The cross profile of this fork is the plain WASI build: a module of it imports nothing but WASI, starts in the directory
+// named by PWD (a small object, built below) and is built without LTO, so that every link step is short enough to resume.
+const pwdCwd = crossProfile && !toolHostProfile;
+const lto = crossProfile ? '' : ' -flto';
 const wasiCompileFlags =
-	'-DBYTE_ORDER=1234 -DLITTLE_ENDIAN=1234 -DBIG_ENDIAN=4321 -D_WASI_EMULATED_MMAN -flto' +
+	'-DBYTE_ORDER=1234 -DLITTLE_ENDIAN=1234 -DBIG_ENDIAN=4321 -D_WASI_EMULATED_MMAN' + lto +
 	(toolHostProfile ? ' -DLLVM_WASM_IDLE_TOOL_HOST=1' : '');
 // --no-wasm-opt keeps the WASI SDK driver from running whichever Binaryen is on PATH at link time;
 // the pinned Emscripten SDK's wasm-opt applies the same optimization after the build. Like the
 // driver does for its own wasm-opt run, keep target_features so Binaryen enables the same features.
 const wasiLinkerFlags =
-	'-lwasi-emulated-mman -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first -flto -Wl,--strip-all -Wl,--keep-section=target_features --no-wasm-opt' +
-	(toolHostProfile ? ` "${cmakeString(path.join(config.workDir, 'build', 'tool-host-initial-cwd.o'))}"` : '');
+	'-lwasi-emulated-mman -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first' + lto + ' -Wl,--strip-all -Wl,--keep-section=target_features --no-wasm-opt' +
+	(toolHostProfile || pwdCwd ? ` "${cmakeString(path.join(config.workDir, 'build', 'tool-host-initial-cwd.o'))}"` : '');
 const downloadDir = path.join(config.workDir, 'downloads');
 const sourceDir = path.join(config.workDir, 'src');
 const buildDir = path.join(config.workDir, 'build');
@@ -431,7 +435,7 @@ const toolsDir = path.join(config.workDir, 'tools');
 const stagingSysroot = path.join(config.workDir, 'staging-sysroot');
 const llvmSource = path.join(sourceDir, 'llvm-project');
 
-for (const command of ['cmake', 'git', 'ninja', 'node', 'tar']) await requireCommand(command);
+for (const command of ['cmake', 'git', 'make', 'node', 'tar']) await requireCommand(command);
 if (!(await commandExists('curl')) && !(await commandExists('wget'))) {
 	throw new Error('Missing required command: curl or wget');
 }
@@ -455,7 +459,7 @@ const recipeFiles = ['build-toolchain.mjs', 'build-provenance.mjs', 'build-memfs
 	'prepare-clangd-headers.mjs', 'sysroot-pruning.mjs', 'gcc-compat.mjs', 'hot-path-launcher.sh'];
 const recipe = [];
 for (const file of recipeFiles) recipe.push({ path: `scripts/${file}`, ...await fileIdentity(path.join(scriptDir, file)) });
-for (const command of ['cmake', 'ninja', 'tar']) await recordPathTool(command, command);
+for (const command of ['cmake', 'make', 'tar']) await recordPathTool(command, command);
 
 try {
 	await fs.access(path.join(llvmSource, '.git'));
@@ -542,6 +546,22 @@ if (toolHostProfile) {
 		`--target=${config.hostTriple}`, '-Oz', '-flto', '-c', initializer,
 		'-o', path.join(buildDir, 'tool-host-initial-cwd.o')
 	]);
+} else if (pwdCwd) {
+	const initializer = path.join(buildDir, 'pwd-cwd.c');
+	await fs.writeFile(initializer, `// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// A WASI module starts in "/": start in the directory named by PWD, after the libc startup constructors.
+#include <stdlib.h>
+#include <unistd.h>
+
+__attribute__((constructor(101))) static void initialize_cwd(void) {
+  const char *pwd = getenv("PWD");
+  if (pwd && pwd[0] == '/') (void)chdir(pwd);
+}
+`);
+	await run(path.join(wasiSdkPath, 'bin', 'clang'), [
+		`--target=${config.hostTriple}`, '-Oz', '-c', initializer,
+		'-o', path.join(buildDir, 'tool-host-initial-cwd.o')
+	]);
 }
 
 const sysrootArchive = `wasi-sysroot-${config.wasiSdkVersion}.0+m.tar.gz`;
@@ -568,7 +588,7 @@ if (!crossProfile) {
 		'WASI compiler-rt archive'
 	);
 }
-const { wasmPath: memfsWasm, receiptPath: memfsReceipt } = await buildMemfs({
+const { wasmPath: memfsWasm, receiptPath: memfsReceipt } = crossProfile ? {} : await buildMemfs({
 	wasiSdkPath,
 	wasiSdkVersion: config.wasiSdkVersion,
 	workDir: path.join(buildDir, 'memfs'),
@@ -578,7 +598,7 @@ const { wasmPath: memfsWasm, receiptPath: memfsReceipt } = await buildMemfs({
 const nativeBuild = path.join(buildDir, 'native');
 await run('cmake', [
 	'-G',
-	'Ninja',
+	'Unix Makefiles',
 	'-S',
 	path.join(llvmSource, 'llvm'),
 	'-B',
@@ -622,7 +642,7 @@ const hotPathLauncherArgs = [
 ];
 await run('cmake', [
 	'-G',
-	'Ninja',
+	'Unix Makefiles',
 	'-S',
 	path.join(llvmSource, 'llvm'),
 	'-B',
@@ -766,38 +786,36 @@ if (!crossProfile) {
 }
 
 const emsdkDir = path.join(config.workDir, 'emsdk');
-try {
-	await fs.access(emsdkDir);
-} catch {
-	await run('git', [
-		'clone',
-		'--branch',
-		config.emsdkVersion,
-		'--depth',
-		'1',
-		'https://github.com/emscripten-core/emsdk',
-		emsdkDir
-	]);
-}
-const emsdkHead = await run('git', ['-C', emsdkDir, 'rev-parse', 'HEAD'], { capture: true });
-if (emsdkHead !== config.emsdkCommit) {
-	throw new Error(
-		`Emscripten SDK checkout mismatch: expected ${config.emsdkCommit}, got ${emsdkHead}. Use a clean WASM_LLVM_TOOLCHAIN_WORK_DIR.`
-	);
-}
-const emsdkSourceIdentity = await verifyPatchedCheckout({ source: emsdkDir, commit: config.emsdkCommit, allowIgnored: true });
-await run(path.join(emsdkDir, 'emsdk'), ['install', config.emsdkVersion]);
-await run(path.join(emsdkDir, 'emsdk'), ['activate', config.emsdkVersion]);
-await recordBuildTool('emsdkClang', path.join(emsdkDir, 'upstream', 'bin', 'clang'));
-await recordBuildTool('wasmOpt', path.join(emsdkDir, 'upstream', 'bin', 'wasm-opt'));
-const emccIdentity = await fileIdentity(path.join(emsdkDir, 'upstream', 'emscripten', 'emcc.py'));
-// Emscripten lazily writes compiled system libraries. Keep those generated outputs
-// in this fresh build while hashing every installed helper, source and library input.
 const emsdkUpstream = path.join(emsdkDir, 'upstream');
-const emsdkUpstreamIdentity = await directoryIdentity(emsdkUpstream);
-const emCache = path.join(buildDir, 'emscripten-cache');
-await fs.cp(path.join(emsdkUpstream, 'emscripten', 'cache'), emCache, { recursive: true });
-process.env.EM_CACHE = emCache;
+let emsdkSourceIdentity = null;
+let emccIdentity = null;
+let emsdkUpstreamIdentity = null;
+// The cross profile needs neither the Emscripten SDK nor its Binaryen (no downloads of third-party binaries).
+if (!crossProfile) {
+	try {
+		await fs.access(emsdkDir);
+	} catch {
+		await run('git', ['clone', '--branch', config.emsdkVersion, '--depth', '1', 'https://github.com/emscripten-core/emsdk', emsdkDir]);
+	}
+	const emsdkHead = await run('git', ['-C', emsdkDir, 'rev-parse', 'HEAD'], { capture: true });
+	if (emsdkHead !== config.emsdkCommit) {
+		throw new Error(
+			`Emscripten SDK checkout mismatch: expected ${config.emsdkCommit}, got ${emsdkHead}. Use a clean WASM_LLVM_TOOLCHAIN_WORK_DIR.`
+		);
+	}
+	emsdkSourceIdentity = await verifyPatchedCheckout({ source: emsdkDir, commit: config.emsdkCommit, allowIgnored: true });
+	await run(path.join(emsdkDir, 'emsdk'), ['install', config.emsdkVersion]);
+	await run(path.join(emsdkDir, 'emsdk'), ['activate', config.emsdkVersion]);
+	await recordBuildTool('emsdkClang', path.join(emsdkDir, 'upstream', 'bin', 'clang'));
+	await recordBuildTool('wasmOpt', path.join(emsdkDir, 'upstream', 'bin', 'wasm-opt'));
+	emccIdentity = await fileIdentity(path.join(emsdkDir, 'upstream', 'emscripten', 'emcc.py'));
+	// Emscripten lazily writes compiled system libraries. Keep those generated outputs
+	// in this fresh build while hashing every installed helper, source and library input.
+	emsdkUpstreamIdentity = await directoryIdentity(emsdkUpstream);
+	const emCache = path.join(buildDir, 'emscripten-cache');
+	await fs.cp(path.join(emsdkUpstream, 'emscripten', 'cache'), emCache, { recursive: true });
+	process.env.EM_CACHE = emCache;
+}
 
 // The level the WASI SDK driver derives from the configuration's link-time -O flag.
 const wasmOptLevel = {
@@ -805,7 +823,7 @@ const wasmOptLevel = {
 	Release: 'O3',
 	RelWithDebInfo: 'O2'
 }[config.llvmBuildType];
-const effectiveWasmOptLevel =
+const effectiveWasmOptLevel = crossProfile ? '' :
 	config.clangWasmOpt === 'default' ? wasmOptLevel : config.clangWasmOpt;
 let clangWasm = path.join(wasiBuild, 'bin', 'llvm');
 let lldWasm = path.join(wasiBuild, 'bin', 'lld');
@@ -849,14 +867,13 @@ if (compilerOnly) {
 		// SDK and recipe identities and verifies the inputs again before handoff.
 		await verifyPatchedCheckout(llvmVerification);
 		await assertDirectoryUnchanged(wasiSdkPath, wasiSdkIdentity, 'WASI SDK');
-		await assertDirectoryUnchanged(emsdkUpstream, emsdkUpstreamIdentity, 'Emscripten SDK');
 		crossArtifacts = {
 			profile: crossProfile,
 			profileIdentity: await fileIdentity(path.join(compilerOutDir, 'cross-profile.json')),
 			resourceVersion,
 			resourceHeaders: await directoryIdentity(resourceOutput),
 			source: { ...llvmSourceIdentity, patches: [yowaspPatch.identity, ...llvmPatchSpecs] },
-			toolchains: { wasiSdk: wasiSdkIdentity, emsdk: emsdkUpstreamIdentity },
+			toolchains: { wasiSdk: wasiSdkIdentity },
 			tools: buildTools,
 			recipe,
 			qualification: 'unverified; run cross/qualify.mjs after packaging'
@@ -926,7 +943,7 @@ const clangdConfigure = [
 	'emcmake',
 	'cmake',
 	'-G',
-	'Ninja',
+	'Unix Makefiles',
 	'-S',
 	shellQuote(path.join(llvmSource, 'llvm')),
 	'-B',
