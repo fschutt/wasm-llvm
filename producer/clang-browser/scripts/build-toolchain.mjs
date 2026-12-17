@@ -447,7 +447,8 @@ if (!config.emsdkCommit) {
 }
 
 // Every qualified build starts without prior object files, generated tools or linker outputs.
-await claimFreshBuildDirectory(buildDir);
+// A build in pieces (WASM_LLVM_RESUME=1) continues in the build directory of the piece before.
+if (process.env.WASM_LLVM_RESUME !== '1') await claimFreshBuildDirectory(buildDir);
 process.env.PYTHONDONTWRITEBYTECODE = '1';
 await fs.mkdir(config.workDir, { recursive: true });
 await fs.mkdir(tempDir, { recursive: true });
